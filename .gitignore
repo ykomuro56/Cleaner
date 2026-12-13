@@ -1,0 +1,14 @@
+# Executable
+/cleaner
+
+# Build files
+*.o
+*.dSYM/
+build/
+
+# macOS
+.DS_Store
+
+# Vim
+*.swp
+*.swo
