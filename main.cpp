@@ -5,6 +5,8 @@
 
 using namespace std;
 
+//Tools
+
 void DrawTextCentered(const char* text,Vector2 center,int fontSize,Color color){
 	int textWidth=MeasureText(text,fontSize);
 	DrawText(
@@ -15,6 +17,8 @@ void DrawTextCentered(const char* text,Vector2 center,int fontSize,Color color){
 		color
 	);
 }
+
+//State
 
 enum class RobotState {
 	Placing,
@@ -28,6 +32,8 @@ enum class GameState {
 	Clear,
 	GameOver
 };
+
+//Object
 
 struct Robot {
 	Vector2 position;
@@ -69,18 +75,44 @@ struct Obstacle {
 	}; 
 };
 
-bool DecelerateRobot(
-	Vector2& velocity,
-	const float dt,
-	const float deceleration
+//Process
+
+bool LaunchRobot(
+	Robot& robot,
+	const Vector2 mousePosition,
+	const float launchScale,
+	const float maxLaunchSpeed
 ){
-	float speed=Vector2Length(velocity);
-	float deltaV=deceleration*dt;
+	Vector2 diff=robot.position-mousePosition;
+	if (Vector2Length(diff) > robot.radius){
+		robot.velocity = launchScale*diff;
+		if(Vector2Length(robot.velocity) > maxLaunchSpeed){
+			robot.velocity=maxLaunchSpeed*Vector2Normalize(robot.velocity);
+		}
+		return true;
+	} else {
+		return false;
+	}
+}
+
+void MoveRobot(
+	Robot& robot,
+	const float dt
+){
+	robot.position += robot.velocity*dt;
+}
+
+bool DecelerateRobot(
+	Robot& robot,
+	const float dt
+){
+	float speed=Vector2Length(robot.velocity);
+	float deltaV=robot.deceleration*dt;
 	if(speed<=deltaV){
-		velocity={0.0f,0.0f};
+		robot.velocity={0.0f,0.0f};
 		return true;
 	}else{
-		velocity -= deltaV*Vector2Normalize(velocity);
+		robot.velocity -= deltaV*Vector2Normalize(robot.velocity);
 		return false;
 	}
 }
@@ -169,9 +201,118 @@ void CheckObstacleCollision(
 	}
 }
 
+bool UpdateRobotPhysics(
+	Robot& robot,
+	vector<Dust>& dusts,
+	const vector<Obstacle>& obstacles,
+	const int screenWidth,
+	const int screenHeight,
+	const float dt
+){
+	MoveRobot(robot,dt);
+	CollectDust(robot,dusts);
+	CheckWallCollision(robot,screenWidth,screenHeight);
+	CheckObstacleCollision(robot,obstacles);
+	return DecelerateRobot(robot,dt);
+}
+
+void UpdateRobotState(
+	Robot& robot,
+	vector<Dust>& dusts,
+	const vector<Obstacle>& obstacles,
+	const int screenWidth,
+	const int screenHeight,
+	const float dt,
+	const float launchScale,
+	const float maxLaunchSpeed,
+	int& remainingShots
+){
+	switch (robot.state) {
+		
+		case RobotState::Placing:{break;}
+
+		case RobotState::Idle:{
+			if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && Vector2Distance(robot.position,GetMousePosition()) <= robot.radius){
+				robot.state=RobotState::Aiming;
+			}
+			break;
+		}
+
+		case RobotState::Aiming:{
+			if(IsMouseButtonReleased(MOUSE_BUTTON_LEFT)){
+				bool launch=LaunchRobot(
+					robot,
+					GetMousePosition(),
+					launchScale,
+					maxLaunchSpeed
+				);	
+				if(launch){
+					robot.state=RobotState::Moving;
+					remainingShots--;
+				}else{
+					robot.state=RobotState::Idle;
+				}
+			}
+			break;
+		}
+
+		case RobotState::Moving:{
+			bool stopped = UpdateRobotPhysics(
+				robot,
+				dusts,
+				obstacles,
+				screenWidth,
+				screenHeight,
+				dt
+			);
+			if(stopped){
+				robot.state=RobotState::Idle;
+			}
+			break;
+		}
+	}
+}
+
+GameState CheckGameResult(
+	const Robot& robot,
+	const vector<Dust>& dusts,
+	const int remainingShots
+){
+	bool allCollected=true;
+	for (size_t i=0;i<dusts.size();i++){
+		if(!dusts[i].collected){
+			allCollected=false;
+			break;
+		}
+	}
+	if(allCollected){
+		return GameState::Clear;
+	} else if (remainingShots==0 && robot.state==RobotState::Idle){
+		return GameState::GameOver;
+	}
+	return GameState::Playing;
+}
+
 void DrawRobot(const Robot& robot){
 	//関数
 }
+
+void ResetStage(
+	Robot& robot,
+	const Robot& initialRobot,
+	vector<Dust>& dusts,
+	const vector<Dust>& initialDusts,
+	int& remainingShots,
+	const int maxShots,
+	GameState& gameState
+){
+	robot=initialRobot;
+	dusts=initialDusts;
+	remainingShots=maxShots;
+	gameState=GameState::Playing;
+}
+
+//Main Process
 
 int main() {
 	
@@ -197,8 +338,8 @@ int main() {
 	};
 	Robot robot = initialRobot;
 
-	const float corr=1.0f;
-	float max = 600;
+	const float launchScale=1.0f;
+	const float maxLaunchSpeed = 600;
 
 	const vector<Dust> initialDusts = {
 		{{525.0f, 475.0f}, 25, false},
@@ -220,75 +361,30 @@ int main() {
 			debugMode=!debugMode;
 		}
 		if(IsKeyPressed(KEY_R) && gameState!=GameState::Playing){
-			robot=initialRobot;
-			dusts=initialDusts;
-			remainingShots=maxShots;
-			gameState=GameState::Playing;
+			ResetStage(
+				robot,
+				initialRobot,
+				dusts,
+				initialDusts,
+				remainingShots,
+				maxShots,
+				gameState
+			);
 		}
 
 		if(gameState==GameState::Playing){
-			switch (robot.state) {
-				
-				case RobotState::Placing:{break;}
-
-				case RobotState::Idle:{
-					if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && Vector2Distance(robot.position,GetMousePosition()) <= robot.radius){
-						robot.state=RobotState::Aiming;
-					}
-					break;
-				}
-
-				case RobotState::Aiming:{
-					if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)){
-						Vector2 diff=robot.position-GetMousePosition();
-						if (Vector2Length(diff) > robot.radius){
-							robot.velocity = corr*diff;
-							if(Vector2Length(robot.velocity) > max){
-								robot.velocity=max*Vector2Normalize(robot.velocity);
-							}
-							robot.state=RobotState::Moving;
-							remainingShots--;
-						} else {
-							robot.state=RobotState::Idle;
-						}
-					}
-					break;
-				}
-
-				case RobotState::Moving:{
-					robot.position += robot.velocity*dt;
-					
-					CollectDust(robot,dusts);
-
-					//Collision
-					CheckWallCollision(robot,screenWidth,screenHeight);
-					CheckObstacleCollision(robot,obstacles);
-
-					bool stopped = DecelerateRobot(
-						robot.velocity,
-						dt,
-						robot.deceleration
-					);
-					if(stopped){
-						robot.state=RobotState::Idle;
-					}
-					break;
-				}
-			}
-		}
-
-		//Judge
-		bool allCollected=true;
-		for (size_t i=0;i<dusts.size();i++){
-			if(!dusts[i].collected){
-				allCollected=false;
-				break;
-			}
-		}
-		if(allCollected){
-			gameState = GameState::Clear;
-		} else if (remainingShots==0 && robot.state==RobotState::Idle){
-			gameState=GameState::GameOver;
+			UpdateRobotState(
+				robot,
+				dusts,
+				obstacles,
+				screenWidth,
+				screenHeight,
+				dt,
+				launchScale,
+				maxLaunchSpeed,
+				remainingShots
+			);
+			gameState = CheckGameResult(robot,dusts,remainingShots);
 		}
 
         // Draw
